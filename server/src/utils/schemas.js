@@ -28,6 +28,16 @@ export const schemas = {
     location: z.string().trim().min(2, 'Location must be at least 2 characters').max(80),
     description: z.string().trim().max(300).default(''),
   }),
+  // Same fields as `resource`, but every field is optional for a PATCH.
+  // Defined explicitly (not `.partial()`) so the create schema's
+  // `description: .default('')` cannot wipe a description omitted from a PATCH.
+  resourceUpdate: z
+    .object({
+      name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80).optional(),
+      location: z.string().trim().min(2, 'Location must be at least 2 characters').max(80).optional(),
+      description: z.string().trim().max(300).optional(),
+    })
+    .refine((data) => Object.keys(data).length > 0, 'Provide at least one field to update'),
   booking,
   bookingUpdate: booking.omit({ resourceId: true }),
   passwordChange: z.object({ currentPassword: z.string().min(1).max(72), newPassword }),

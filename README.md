@@ -162,9 +162,11 @@ Covered: validation, authentication, admin permissions, overlap and simultaneous
 
 I used the Code0 VS Code extension to understand, extend, test and debug it. I reviewed every change before keeping it and can explain each part.
 
-| # | Task | How Code0 helped | What I verified | Outcome |
+| # | Task | How Code0 helped | What I verified independently | Outcome |
 |---|---|---|---|---|
-| 1 | <task> | <what Code0 did, including anything it got wrong> | <what you checked yourself> | <result> |
-| 2 | <task> | | | |
-| 3 | <task> | | | |
-| 4 | <task> | | | |
+| 1 | **Understand the code:** trace a booking from the Book button to the MongoDB write | Read the client and server files and listed each file and function in order, including both unique-index guards | Followed every step in my editor. Code0 missed `requireAuth`, the time-window check and the Vite proxy, and said the retry loop runs `maxHoursPerDay` times when it runs one more | I can explain the full request path and how the indexes stop double-booking |
+| 2 | **Testing:** add a test that cancelling a booking that already started returns 400 | Generated a first draft of the test | The draft was wrong: it cancelled as a non-owner (which returns 404, not 400) and never created a started booking. It also overwrote my test file, so I restored it from Git. I rewrote the test to insert a past booking directly, then removed the `started` check to confirm the test fails | A working regression test, and a rule to run and mutation-check AI-generated tests |
+| 3 | **API development:** add `PATCH /api/resources/:id` so admins can edit a resource | Planned the work, then wrote the route, a partial-update Zod schema and 6 tests (403, partial update, 409, 400, 404) | Read the diff line by line and ran the suite against my local MongoDB (confirm). Checked that it used an explicit schema, because `.partial()` would have wiped the description. Removed `requireAdmin` to confirm the 403 test fails (confirm). Code0 had not run the tests itself | Admin edit endpoint with validation and tests |
+| 4 | **Debugging:** check whether parallel requests can exceed the daily booking limit | Analysed `saveBooking.js` and `Booking.js` and explained three layers that stop it: a re-read check, fixed token allocation and a unique index | Confirmed in the code. Added a stress test with 6 parallel bookings, then commented out the `{ user, date, quota }` unique index and saw the test fail (confirm) | The limit is enforced by the database, and a test proves it |
+
+**Reflection:** Code0 was fastest at reading unfamiliar code and drafting boilerplate. It was least reliable when asked to write tests: twice it claimed code "will pass" without running it, and once it overwrote a file. I ran the tests myself and used mutation checks (breaking the code on purpose and confirming the test fails) to check its work. Git history and small, reviewed diffs made its mistakes easy to catch.

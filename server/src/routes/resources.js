@@ -45,6 +45,26 @@ resourcesRouter.post('/', requireAdmin, validate(schemas.resource), async (req, 
   }
 });
 
+resourcesRouter.patch(
+  '/:id',
+  validate(schemas.idParams, 'params'),
+  requireAdmin,
+  validate(schemas.resourceUpdate),
+  async (req, res) => {
+    const { id, ...changes } = req.valid;
+    try {
+      // No `.default('')` on PATCH fields, so omitted fields keep their old values.
+      // `runValidators` re-checks the schema constraints against the updated doc.
+      const resource = await Resource.findByIdAndUpdate(id, { $set: changes }, { new: true, runValidators: true });
+      if (!resource) throw new HttpError(404, 'Resource not found');
+      res.json({ resource });
+    } catch (err) {
+      if (err.code === 11000) throw new HttpError(409, 'A resource with that name already exists');
+      throw err;
+    }
+  },
+);
+
 resourcesRouter.delete('/:id', requireAdmin, validate(schemas.idParams, 'params'), async (req, res) => {
   const resource = await Resource.findByIdAndDelete(req.valid.id);
   if (!resource) throw new HttpError(404, 'Resource not found');

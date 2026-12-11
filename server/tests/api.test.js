@@ -197,6 +197,22 @@ test('owners can edit a booking without breaking the rules', async () => {
   assert.equal((await edit(bob, {})).status, 404);
 });
 
+test('cancelling a booking that already started returns 400', async () => {
+  const started = await Booking.create({
+    user: alice.user.id,
+    resource: new mongoose.Types.ObjectId(),
+    date: '2020-01-01', // far in the past, so it has certainly started
+    hours: [10],
+    quota: [0],
+    purpose: 'Already started',
+  });
+
+  const res = await api.delete(`/api/bookings/${started._id}`).set(session(alice));
+  assert.equal(res.status, 400);
+  assert.match(res.body.error, /has started/);
+  assert.equal(await Booking.countDocuments({ _id: started._id }), 1); // not deleted
+});
+
 test('changing the password signs out older sessions', async () => {
   const erin = await register('Erin', 'erin@example.com');
   const change = (body) => api.post('/api/auth/password').set(session(erin)).send(body);
@@ -206,4 +222,68 @@ test('changing the password signs out older sessions', async () => {
   assert.equal(ok.status, 204);
   assert.equal((await api.get('/api/auth/me').set(session(erin))).status, 401);
   assert.equal((await api.get('/api/auth/me').set({ Cookie: cookieFrom(ok) })).status, 200);
+});
+
+test('admins can edit a resource; others cannot', async () => {
+  const frank = await register('Frank', 'frank@example.com');
+  const created = await api
+    .post('/api/resources')
+    .set(session(admin))
+    .send({ name: 'Patch Test Bench', location: 'Lab 4', description: 'Bare-bones bench' });
+  assert.equal(created.status, 201);
+  const id = created.body.resource._id;
+  const patch = (user, body) => api.patch(`/api/resources/${id}`).set(session(user)).send(body);
+
+  // Non-admin cannot edit, even with valid input.
+  assert.equal((await patch(frank, { name: 'Stolen Bench' })).status, 403);
+
+  // Partial update: only the named fields change.
+  const updated = await patch(admin, { location: 'Lab 5' });
+  assert.equal(updated.status, 200);
+  assert.deepEqual(
+    { name: updated.body.resource.name, location: updated.body.resource.location, description: updated.body.resource.description },
+    { name: 'Patch Test Bench', location: 'Lab 5', description: 'Bare-bones bench' },
+  );
+
+  // Duplicate name is refused.
+  const dupe = await api
+    .post('/api/resources')
+    .set(session(admin))
+    .send({ name: 'Patch Duplicate', location: 'Lab 4' });
+  assert.equal(dupe.status, 201);
+  assert.equal((await patch(admin, { name: 'Patch Duplicate' })).status, 409);
+
+  // Validation: empty body and too-short name are 400.
+  assert.equal((await patch(admin, {})).status, 400);
+  assert.equal((await patch(admin, { name: 'x' })).status, 400);
+
+  // Missing resource is 404.
+  const missing = await api.patch(`/api/resources/${'0'.repeat(24)}`).set(session(admin)).send({ name: 'Ghost' });
+  assert.equal(missing.status, 404);
+
+  // Malformed id is 400.
+  assert.equal((await api.patch('/api/resources/abc').set(session(admin)).send({ name: 'Ghost' })).status, 400);
+});
+
+test('many parallel bookings never exceed the daily limit', async () => {
+  const gina = await register('Gina', 'gina@example.com');
+  const add = async (name) =>
+    (await api.post('/api/resources').set(session(admin)).send({ name, location: 'Lab' })).body
+      .resource._id;
+  const resourceIds = await Promise.all(['A', 'B', 'C', 'D', 'E', 'F'].map((n) => add(`Stress ${n}`)));
+  const date = addDays(tomorrow, 5);
+
+  // Six 2-hour bookings on six different resources, all at the same moment.
+  const results = await Promise.all(
+    resourceIds.map((id) => book(gina, { resourceId: id, date, startHour: 9, duration: 2 })),
+  );
+
+  const created = results.filter((r) => r.status === 201).length;
+  const hours = (await Booking.find({ user: gina.user.id, date })).reduce(
+    (total, booking) => total + booking.hours.length,
+    0,
+  );
+  assert.ok(hours <= 4, `user holds ${hours} hours, limit is 4`);
+  assert.ok(created >= 1 && created <= 2, `${created} bookings created`);
+  for (const r of results) assert.ok([201, 400, 409].includes(r.status), `unexpected ${r.status}`);
 });
